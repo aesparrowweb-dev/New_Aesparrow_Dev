@@ -1,0 +1,227 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-sans: 'Inter', system-ui, sans-serif;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  @apply bg-slate-950 text-slate-100 antialiased;
+}
+
+/* ============================================================
+   Cyber / hacker glitch effect (home "What We Offer" cards)
+   ------------------------------------------------------------
+   The effect is a short one-shot BURST triggered by JS, not a
+   permanent state. At rest the image is completely clean; when
+   the card gets the `.is-glitching` class it runs a ~0.7s
+   glitch pass (channel split + bands + scan) and then stops.
+   ============================================================ */
+
+.cyber-card {
+  --glitch-accent: #22e5a3; /* terminal green */
+}
+
+/* Chromatic-aberration ghost layers (red + cyan copies of the image).
+   Fully hidden at rest — only rendered during the burst. */
+.cyber-ghost {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+  opacity: 0;
+  mix-blend-mode: screen;
+  pointer-events: none;
+  will-change: transform, clip-path, opacity;
+}
+.cyber-card.is-glitching .cyber-ghost {
+  opacity: 0.8;
+}
+.cyber-card.is-glitching .cyber-ghost--r {
+  animation: cyber-shift-r 0.18s steps(2, end) infinite;
+}
+.cyber-card.is-glitching .cyber-ghost--c {
+  animation: cyber-shift-c 0.18s steps(2, end) infinite;
+}
+
+@keyframes cyber-shift-r {
+  0%   { transform: translate(0, 0); clip-path: inset(0 0 0 0); }
+  20%  { transform: translate(-5px, 1px); clip-path: inset(12% 0 66% 0); }
+  40%  { transform: translate(4px, -2px); clip-path: inset(48% 0 20% 0); }
+  60%  { transform: translate(-4px, 2px); clip-path: inset(78% 0 6% 0); }
+  80%  { transform: translate(5px, -1px); clip-path: inset(30% 0 40% 0); }
+  100% { transform: translate(0, 0); clip-path: inset(0 0 0 0); }
+}
+@keyframes cyber-shift-c {
+  0%   { transform: translate(0, 0); clip-path: inset(0 0 0 0); }
+  20%  { transform: translate(5px, -1px); clip-path: inset(70% 0 8% 0); }
+  40%  { transform: translate(-4px, 2px); clip-path: inset(20% 0 55% 0); }
+  60%  { transform: translate(4px, -2px); clip-path: inset(4% 0 80% 0); }
+  80%  { transform: translate(-5px, 1px); clip-path: inset(52% 0 24% 0); }
+  100% { transform: translate(0, 0); clip-path: inset(0 0 0 0); }
+}
+
+/* Base image: clean at rest, gentle zoom on hover, jitters only during burst. */
+.cyber-base {
+  transition: transform 0.5s ease, filter 0.3s ease;
+}
+.cyber-card:hover .cyber-base {
+  transform: scale(1.06);
+}
+.cyber-card.is-glitching .cyber-base {
+  animation: cyber-jitter 0.12s steps(3, end) infinite;
+  filter: saturate(1.3) contrast(1.15) hue-rotate(-8deg);
+}
+@keyframes cyber-jitter {
+  0%, 100% { transform: translate(0, 0) scale(1.06); }
+  25%      { transform: translate(-2px, 1px) scale(1.06); }
+  50%      { transform: translate(2px, -1px) scale(1.07); }
+  75%      { transform: translate(-1px, 0) scale(1.06); }
+}
+
+/* Horizontal "torn" glitch bands — only during the burst. */
+.cyber-bands {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(transparent 0, rgba(34, 229, 163, 0.14) 2px, transparent 3px),
+    linear-gradient(90deg, transparent, rgba(255, 0, 90, 0.12), transparent);
+  background-size: 100% 6px, 200% 100%;
+  mix-blend-mode: screen;
+}
+.cyber-card.is-glitching .cyber-bands {
+  opacity: 1;
+  animation: cyber-bands-move 0.35s linear infinite;
+}
+@keyframes cyber-bands-move {
+  0%   { background-position: 0 0, -50% 0; }
+  100% { background-position: 0 6px, 150% 0; }
+}
+
+/* CRT scanlines — only during the burst (nothing on the image at rest). */
+.cyber-scanlines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.22) 3px,
+    rgba(0, 0, 0, 0.22) 4px
+  );
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+.cyber-card.is-glitching .cyber-scanlines {
+  opacity: 0.6;
+}
+
+/* A bright scan bar that sweeps top→bottom once during the burst. */
+.cyber-scanbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 34%;
+  top: -40%;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    rgba(34, 229, 163, 0.18) 45%,
+    rgba(34, 229, 163, 0.42) 50%,
+    rgba(34, 229, 163, 0.18) 55%,
+    transparent
+  );
+  opacity: 0;
+}
+.cyber-card.is-glitching .cyber-scanbar {
+  opacity: 1;
+  animation: cyber-scan 0.7s cubic-bezier(0.4, 0, 0.6, 1) 1;
+}
+@keyframes cyber-scan {
+  0%   { top: -40%; }
+  100% { top: 110%; }
+}
+
+/* Corner "targeting" brackets brighten on hover. */
+.cyber-bracket {
+  transition: border-color 0.3s ease, opacity 0.3s ease;
+}
+.cyber-card:hover .cyber-bracket {
+  border-color: var(--glitch-accent);
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cyber-ghost,
+  .cyber-base,
+  .cyber-bands,
+  .cyber-scanbar {
+    animation: none !important;
+  }
+  .cyber-card.is-glitching .cyber-ghost {
+    opacity: 0;
+  }
+}
+
+/* ============================================================
+   VAPT slider cards — animated scan line + hover glow
+   ============================================================ */
+.vapt-card {
+  background-image: radial-gradient(120% 80% at 50% 0%, rgba(251, 146, 60, 0.06), transparent 60%);
+}
+/* Thin accent line that sweeps across the top edge, continuously. */
+.vapt-scan {
+  background: linear-gradient(90deg, transparent, rgba(251, 146, 60, 0.9), transparent);
+  background-size: 45% 100%;
+  background-repeat: no-repeat;
+  opacity: 0.5;
+  animation: vapt-scan-move 3.5s linear infinite;
+}
+.vapt-card:hover .vapt-scan {
+  opacity: 1;
+  animation-duration: 1.6s;
+}
+@keyframes vapt-scan-move {
+  0%   { background-position: -50% 0; }
+  100% { background-position: 150% 0; }
+}
+
+/* ============================================================
+   Page banner — subtle animated accent line along the bottom
+   ============================================================ */
+.banner-accent {
+  background: linear-gradient(90deg, transparent, rgba(251, 146, 60, 0.8), rgba(34, 229, 163, 0.6), transparent);
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: banner-accent-move 5s linear infinite;
+}
+@keyframes banner-accent-move {
+  0%   { background-position: -40% 0; }
+  100% { background-position: 140% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vapt-scan,
+  .banner-accent {
+    animation: none !important;
+  }
+}
+
+/* Keep the reCAPTCHA v3 badge clear of the floating contact widget / mobile bar */
+.grecaptcha-badge {
+  bottom: 96px !important;
+  z-index: 30 !important;
+}
+@media (max-width: 767px) {
+  .grecaptcha-badge { bottom: 80px !important; }
+}

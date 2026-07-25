@@ -1,0 +1,32 @@
+# ⚠️  DEPRECATED — the primary dev stack is now the repo-root ./docker-compose.yml
+# (full stack: frontend, backend, postgres, redis, nginx, mailpit, minio).
+#
+# This file is kept only as an infra-only convenience (Postgres + Redis), mirror
+# of docker/docker-compose.infra.yml. Prefer:  docker compose up --build  (root)
+
+name: aesparrow-infra
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aesparrow
+      POSTGRES_PASSWORD: aesparrow
+      POSTGRES_DB: aesparrow
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+
+volumes:
+  pgdata:
+  redisdata:

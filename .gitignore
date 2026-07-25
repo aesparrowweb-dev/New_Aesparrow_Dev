@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+!.env.production.example
+
+# TLS certs (issued on the server, never in git)
+docker/nginx/certs/*.pem
+
+# Prisma
+apps/backend/prisma/*.db
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Test / coverage
+coverage/
+
+# Legacy code (kept for reference during migration, not part of the new build)
+aesparrow_web_bknd-main/
+aesparrow_web_frtend-main/
+aesparrow_web_bknd-main.zip
+aesparrow_web_frtend-main.zip

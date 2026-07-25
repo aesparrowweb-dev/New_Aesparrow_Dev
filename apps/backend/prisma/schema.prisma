@@ -1,0 +1,764 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Aesparrow Platform — Prisma schema (PostgreSQL)
+//
+// Migrated from the legacy Django `subone` app. Notable decisions:
+//   • Consolidated the DUPLICATE legacy `Blog` model into one canonical model.
+//   • Dropped leftover scaffolding models (`Item`, `About`).
+//   • Renamed legacy misspelling `benifits` -> `benefits`.
+//   • Added enterprise concerns absent from the legacy app: Users, RBAC
+//     (Role/Permission), refresh-token rotation, audit log, and a CMS
+//     publishing lifecycle (ContentStatus) on editable content.
+//   • SEO fields are first-class on every public-facing content model.
+// ─────────────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Enums ────────────────────────────────────────
+
+enum ContentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  WON
+  LOST
+}
+
+enum SubscriberStatus {
+  SUBSCRIBED
+  UNSUBSCRIBED
+}
+
+// ───────────────────────── Auth & RBAC ──────────────────────────────────────
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  firstName    String?
+  lastName     String?
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+
+  mfaEnabled       Boolean  @default(false)
+  mfaSecret        String?
+  mfaRecoveryCodes String[]
+
+  roles         UserRole[]
+  refreshTokens RefreshToken[]
+  auditLogs     AuditLog[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive])
+  @@map("users")
+}
+
+model Role {
+  id          String  @id @default(cuid())
+  name        String  @unique // matches RoleName enum in @aesparrow/types
+  description String?
+  isSystem    Boolean @default(false) // system roles cannot be deleted via API
+
+  users       UserRole[]
+  permissions RolePermission[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String  @id @default(cuid())
+  action      String // e.g. "create", "manage"
+  subject     String // e.g. "blog", "all"
+  description String?
+
+  roles RolePermission[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([action, subject])
+  @@index([subject])
+  @@map("permissions")
+}
+
+model UserRole {
+  userId String
+  roleId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  assignedAt DateTime @default(now())
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+/// Hashed, rotating refresh tokens. We store only a SHA-256 hash so a DB leak
+/// does not expose usable tokens. One row per issued token; revoked on rotation.
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  userAgent String?
+  ip        String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+/// Immutable audit trail for every privileged mutation (who/what/when).
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String // e.g. "blog.update"
+  entity    String // e.g. "Blog"
+  entityId  String?
+  before    Json?
+  after     Json?
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([entity, entityId])
+  @@index([userId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ─────────────────────── Content / CMS models ───────────────────────────────
+// (Migrated from Django. CMS lifecycle + audit wiring is rolled out per-module
+//  in subsequent slices; Blog already carries the full pattern.)
+
+model Blog {
+  id          String        @id @default(cuid())
+  slug        String        @unique
+  title       String
+  description String        @db.Text
+  imageUrl    String? // legacy `img` (URL or uploaded path)
+  category    String
+  postedDate  DateTime      @db.Date
+  status      ContentStatus @default(DRAFT)
+
+  // SEO
+  metaTitle       String?
+  metaDescription String? @db.Text
+  metaKeywords    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, postedDate])
+  @@index([category])
+  @@map("blogs")
+}
+
+model Service {
+  id             String  @id @default(cuid())
+  slug           String  @unique
+  title          String
+  headerTitle    String?
+  desc1          String? @db.Text
+  desc2          String? @db.Text
+  conclusion     String? @db.Text
+  mainBannerUrl  String?
+  whyChooseTitle String?
+  whyChoose      Json? // list of {title, description, ...}
+  sections       Json? // rich titled sections: [{title, description?, items?:[{title,description}], kind?}]
+  faqs           Json? // [{question, answer}] — powers on-page FAQ + FAQPage schema
+  displayOrder   Int     @default(0)
+  status         ContentStatus @default(DRAFT)
+
+  // SEO
+  metaTitle       String?
+  metaDescription String? @db.Text
+  metaKeywords    String?
+
+  subServices SubService[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, displayOrder])
+  @@map("services")
+}
+
+model SubService {
+  id        String  @id @default(cuid())
+  serviceId String
+  slug      String
+  subTitle  String?
+  title     String
+  desc1     String? @db.Text
+  desc2     String? @db.Text
+  subImgUrl String?
+  includes  Json?
+  benefits  Json? // renamed from legacy misspelled `benifits`
+
+  // SEO
+  metaTitle       String?
+  metaDescription String? @db.Text
+  metaKeywords    String?
+
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([serviceId, slug]) // mirrors legacy unique_together
+  @@index([serviceId])
+  @@map("sub_services")
+}
+
+model Banner {
+  id                 String  @id @default(cuid())
+  key                String  @unique // e.g. "home_banner", "about_banner"
+  title              String?
+  subtitle           String?
+  description        String? @db.Text
+  bannerImageUrl     String?
+  mobileBannerImgUrl String?
+
+  // SEO
+  metaTitle       String?
+  metaDescription String? @db.Text
+  metaKeywords    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("banners")
+}
+
+model AboutSection {
+  id          String        @id @default(cuid())
+  heading     String
+  description Json          @default("[]") // list of paragraph strings
+  imageUrl    String?
+  status      ContentStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("about_sections")
+}
+
+model HomeService {
+  id           String        @id @default(cuid())
+  title        String
+  description  String        @db.Text
+  imageUrl     String?
+  glitchImgUrl String?
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, displayOrder])
+  @@map("home_services")
+}
+
+model AesparrowService {
+  id          String  @id @default(cuid())
+  title       String
+  description String  @db.Text
+  icon        String?
+  displayOrder Int    @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("aesparrow_services")
+}
+
+model VaptService {
+  id           String        @id @default(cuid())
+  title        String
+  description  String        @db.Text
+  imageUrl     String?
+  imageAltText String?
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, displayOrder])
+  @@map("vapt_services")
+}
+
+model TrustedCompany {
+  id           String        @id @default(cuid())
+  name         String
+  logoUrl      String?
+  websiteUrl   String?
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, displayOrder])
+  @@map("trusted_companies")
+}
+
+model ProjectStat {
+  id           String        @id @default(cuid())
+  label        String
+  value        Int // legacy `numbers`
+  suffix       String?
+  icon         String?
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, displayOrder])
+  @@map("project_stats")
+}
+
+model ClientSays {
+  id          String  @id @default(cuid())
+  name        String // legacy `title`
+  position    String
+  description String  @db.Text
+  imageUrl    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("client_says")
+}
+
+model Testimonial {
+  id           String        @id @default(cuid())
+  name         String
+  designation  String?
+  company      String?
+  imageUrl     String?
+  quote        String        @db.Text
+  rating       Int? // optional 1-5 star rating
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, displayOrder])
+  @@map("testimonials")
+}
+
+model WhyChoose {
+  id           String        @id @default(cuid())
+  title        String        @unique
+  description  String        @db.Text
+  iconClass    String        @default("bi bi-check-lg")
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, displayOrder])
+  @@map("why_choose")
+}
+
+model Certification {
+  id           String        @id @default(cuid())
+  title        String
+  description  String        @db.Text
+  imageUrl     String?
+  issuer       String?
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, displayOrder])
+  @@map("certifications")
+}
+
+model Industry {
+  id           String        @id @default(cuid())
+  title        String
+  description  String        @db.Text
+  imageUrl     String?
+  imageAltText String?
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, displayOrder])
+  @@map("industries")
+}
+
+model IndustryPage {
+  id         String   @id @default(cuid())
+  slug       String   @unique
+  title      String
+  imageUrl   String?
+  challenges Json     @default("[]")
+  solutions  Json     @default("[]")
+  status     ContentStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("industry_pages")
+}
+
+model LifeAtAesparrow {
+  id           String @id @default(cuid())
+  title        String @default("Life at AESPARROW")
+  culture      String @db.Text
+  values       Json   @default("[]")
+  benefits     Json   @default("[]")
+  callToAction String @default("")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("life_at_aesparrow")
+}
+
+/// New: structured lead capture, replacing the unaudited external Vercel form.
+model Lead {
+  id          String     @id @default(cuid())
+  name        String
+  email       String
+  phone       String?
+  countryCode String?
+  company     String?
+  subject     String?
+  message     String     @db.Text
+  source      String     @default("contact_form")
+  status      LeadStatus @default(NEW)
+  ip          String?
+  userAgent   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@index([email])
+  @@map("leads")
+}
+
+/// New: global, DB-driven site settings (replaces hardcoded content).
+model SiteSetting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@map("site_settings")
+}
+
+/// SEO-managed URL redirects (301/302). Lets marketing preserve link equity
+/// when URLs change, without a code deploy. Consumed by the Next.js middleware
+/// and manageable from the admin.
+model Redirect {
+  id         String   @id @default(cuid())
+  fromPath   String   @unique
+  toPath     String
+  statusCode Int      @default(301)
+  isActive   Boolean  @default(true)
+  hits       Int      @default(0)
+  note       String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([isActive])
+  @@map("redirects")
+}
+
+// ───────────────────────── CMS chrome: menus & media ────────────────────────
+
+/// Editable navigation (e.g. location = "header" | "footer"). Marketing can
+/// reorder/rename links from the admin without code changes.
+model Menu {
+  id        String     @id @default(cuid())
+  location  String     @unique
+  title     String
+  items     MenuItem[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  @@map("menus")
+}
+
+model MenuItem {
+  id          String  @id @default(cuid())
+  menuId      String
+  parentId    String?
+  label       String
+  url         String
+  icon        String?
+  displayOrder Int    @default(0)
+  isExternal  Boolean @default(false)
+  openInNewTab Boolean @default(false)
+
+  menu     Menu       @relation(fields: [menuId], references: [id], onDelete: Cascade)
+  parent   MenuItem?  @relation("MenuItemChildren", fields: [parentId], references: [id], onDelete: Cascade)
+  children MenuItem[] @relation("MenuItemChildren")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([menuId, displayOrder])
+  @@map("menu_items")
+}
+
+/// Media library — every uploaded image/document is registered here so content
+/// editors can browse, reuse, and attach assets from the admin UI.
+model MediaAsset {
+  id           String  @id @default(cuid())
+  filename     String
+  url          String
+  mimeType     String
+  sizeBytes    Int
+  width        Int?
+  height       Int?
+  alt          String?
+  folder       String  @default("uploads")
+  uploadedById String?
+
+  createdAt DateTime @default(now())
+
+  @@index([folder, createdAt])
+  @@map("media_assets")
+}
+
+// ───────────────────────── Analytics & monitoring ───────────────────────────
+
+/// Lightweight first-party page-view capture (privacy-friendly: hashed session,
+/// no PII). Powers usage + active-user monitoring without a third-party tracker.
+model PageView {
+  id        String   @id @default(cuid())
+  path      String
+  referrer  String?
+  sessionId String
+  device    String? // mobile | tablet | desktop
+  country   String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([path])
+  @@index([sessionId])
+  @@map("page_views")
+}
+
+/// Arbitrary product/marketing events (cta_click, form_submit, etc.).
+model AnalyticsEvent {
+  id        String   @id @default(cuid())
+  name      String
+  path      String?
+  sessionId String?
+  props     Json?
+  createdAt DateTime @default(now())
+
+  @@index([name, createdAt])
+  @@map("analytics_events")
+}
+
+/// Newsletter subscribers (double opt-in ready).
+model NewsletterSubscriber {
+  id        String           @id @default(cuid())
+  email     String           @unique
+  status    SubscriberStatus @default(SUBSCRIBED)
+  source    String?
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@index([status])
+  @@map("newsletter_subscribers")
+}
+
+// ───────────────────── New content models (P2.10) ───────────────────────────
+
+enum NewsType {
+  NEWS
+  EVENT
+}
+
+enum ApplicationStatus {
+  NEW
+  REVIEWING
+  SHORTLISTED
+  REJECTED
+  HIRED
+}
+
+model Faq {
+  id           String        @id @default(cuid())
+  question     String
+  answer       String        @db.Text
+  category     String?
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, displayOrder])
+  @@map("faqs")
+}
+
+model TeamMember {
+  id           String        @id @default(cuid())
+  name         String
+  role         String
+  bio          String?       @db.Text
+  imageUrl     String?
+  linkedinUrl  String?
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, displayOrder])
+  @@map("team_members")
+}
+
+model NewsPost {
+  id          String        @id @default(cuid())
+  slug        String        @unique
+  title       String
+  type        NewsType      @default(NEWS)
+  excerpt     String?       @db.Text
+  body        String        @db.Text
+  imageUrl    String?
+  eventDate   DateTime? // for EVENT type
+  location    String?
+  publishedAt DateTime?
+  status      ContentStatus @default(DRAFT)
+
+  // SEO
+  metaTitle       String?
+  metaDescription String? @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, type, publishedAt])
+  @@map("news_posts")
+}
+
+model CaseStudy {
+  id           String        @id @default(cuid())
+  slug         String        @unique
+  title        String
+  client       String?
+  industry     String?
+  summary      String        @db.Text
+  challenge    String?       @db.Text
+  solution     String?       @db.Text
+  result       String?       @db.Text
+  imageUrl     String?
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+
+  // SEO
+  metaTitle       String?
+  metaDescription String? @db.Text
+  metaKeywords    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, displayOrder])
+  @@map("case_studies")
+}
+
+// ───────────────────────── Careers (jobs + applicants) ──────────────────────
+
+model Job {
+  id           String        @id @default(cuid())
+  slug         String        @unique
+  title        String
+  department   String?
+  location     String?
+  employmentType String? // Full-time, Contract, …
+  description  String        @db.Text
+  requirements Json          @default("[]")
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+
+  applications JobApplication[]
+
+  // SEO
+  metaTitle       String?
+  metaDescription String? @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, displayOrder])
+  @@map("jobs")
+}
+
+model JobApplication {
+  id          String            @id @default(cuid())
+  jobId       String
+  name        String
+  email       String
+  phone       String?
+  coverLetter String?           @db.Text
+  cvUrl       String?
+  status      ApplicationStatus @default(NEW)
+  ip          String?
+  userAgent   String?
+
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([jobId, status])
+  @@index([email])
+  @@map("job_applications")
+}

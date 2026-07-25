@@ -1,0 +1,31 @@
+# Build context is the repo root — keep it lean and free of host artifacts.
+**/node_modules
+**/.pnpm-store
+**/dist
+**/.next
+**/out
+**/coverage
+**/*.tsbuildinfo
+
+# Git & editor
+.git
+.gitignore
+.idea
+.vscode
+**/.DS_Store
+
+# Env & secrets (provided via compose env_file, never baked into images)
+.env
+**/.env
+!**/.env.example
+
+# Legacy reference apps + archives (not part of the new build)
+aesparrow_web_bknd-main/
+aesparrow_web_frtend-main/
+aesparrow_web_bknd-main.zip
+aesparrow_web_frtend-main.zip
+
+# Docs / scratch
+*.md
+docs/
+scripts/

@@ -1,0 +1,61 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# Production overrides. Use together with the base file:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build -d
+# Differences: prod image targets, no source bind-mounts, migrations (not push),
+# no seeding, secure cookies, and no host-published database/cache ports.
+# ──────────────────────────────────────────────────────────────────────────────
+
+services:
+  postgres:
+    ports: []
+
+  redis:
+    ports: []
+
+  backend:
+    build:
+      target: prod
+    environment:
+      NODE_ENV: production
+      COOKIE_SECURE: "true"
+      PRISMA_STRATEGY: ${PRISMA_STRATEGY:-deploy}
+      RUN_SEED: "false"
+    command: ["node", "dist/main.js"]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }
+    deploy: { resources: { limits: { memory: 1g } } }
+    volumes: []
+    ports: []
+
+  frontend:
+    build:
+      target: prod
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://www.aesparrow.com/api/v1}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://www.aesparrow.com}
+        NEXT_PUBLIC_RECAPTCHA_SITE_KEY: ${NEXT_PUBLIC_RECAPTCHA_SITE_KEY:-}
+        NEXT_PUBLIC_RECAPTCHA_V2_SITE_KEY: ${NEXT_PUBLIC_RECAPTCHA_V2_SITE_KEY:-}
+    environment:
+      NODE_ENV: production
+      # Server components (sitemap, canonicals, SSR fetch) read these at runtime.
+      INTERNAL_API_URL: http://backend:4000/api/v1
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://www.aesparrow.com/api/v1}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://www.aesparrow.com}
+    command: ["node", "apps/frontend/server.js"]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }
+    deploy: { resources: { limits: { memory: 1g } } }
+    volumes: []
+    ports: []
+
+  # Production Nginx: mount the prod server block (HTTPS + redirects + HSTS).
+  nginx:
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./docker/nginx/prod:/etc/nginx/conf.d:ro
+      - ./docker/nginx/certs:/etc/nginx/certs:ro
+      - uploads:/usr/share/nginx/media:ro
+
+  # Tooling containers are not part of the production stack.
+  mailpit:
+    profiles: ["donotstart"]
+  minio:
+    profiles: ["donotstart"]
